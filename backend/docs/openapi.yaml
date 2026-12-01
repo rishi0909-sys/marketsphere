@@ -1,0 +1,375 @@
+openapi: 3.0.3
+info:
+  title: MarketSphere API
+  version: 1.0.0
+  description: Peer-to-peer C2C marketplace REST API built with Go, Gin, GORM, and PostgreSQL.
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          properties:
+            message:
+              type: string
+            details:
+              nullable: true
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [USER, ADMIN] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Category:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+    Product:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        seller_id: { type: string, format: uuid }
+        category_id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        price: { type: string, example: "129.99" }
+        image_url: { type: string, format: uri }
+        condition: { type: string, enum: [NEW, LIKE_NEW, GOOD, FAIR] }
+        status: { type: string, enum: [ACTIVE, SOLD, ARCHIVED] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    WishlistItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        product: { $ref: '#/components/schemas/Product' }
+        created_at: { type: string, format: date-time }
+    Order:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        buyer_id: { type: string, format: uuid }
+        seller_id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        amount: { type: string, example: "129.99" }
+        status: { type: string, enum: [COMPLETED, CANCELLED] }
+        created_at: { type: string, format: date-time }
+    AdminStats:
+      type: object
+      properties:
+        total_users: { type: integer }
+        total_active_products: { type: integer }
+        total_sold_products: { type: integer }
+        total_orders: { type: integer }
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      tags: [Health]
+      responses:
+        '200': { description: Service and database are healthy }
+        '503': { description: Database unavailable }
+
+  /api/v1/auth/register:
+    post:
+      summary: Register a new user
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+      responses:
+        '201': { description: User registered with JWT token }
+        '400': { description: Validation error }
+        '409': { description: Email already registered }
+
+  /api/v1/auth/login:
+    post:
+      summary: Login with email and password
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200': { description: Login successful }
+        '401': { description: Invalid credentials }
+
+  /api/v1/auth/me:
+    get:
+      summary: Get current authenticated user
+      tags: [Auth]
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Current user profile }
+        '401': { description: Unauthorized }
+
+  /api/v1/categories:
+    get:
+      summary: List all product categories
+      tags: [Categories]
+      responses:
+        '200': { description: List of categories }
+
+  /api/v1/products:
+    get:
+      summary: List active products with search, filtering, sorting, and pagination
+      tags: [Products]
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: category_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: min_price
+          in: query
+          schema: { type: string }
+        - name: max_price
+          in: query
+          schema: { type: string }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [newest, price_asc, price_desc] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200': { description: Paginated list of active products }
+        '400': { description: Invalid query parameter }
+    post:
+      summary: Create a new product listing
+      tags: [Products]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, description, price, category_id, image_url, condition]
+              properties:
+                title: { type: string }
+                description: { type: string }
+                price: { type: string }
+                category_id: { type: string, format: uuid }
+                image_url: { type: string, format: uri }
+                condition: { type: string, enum: [NEW, LIKE_NEW, GOOD, FAIR] }
+      responses:
+        '201': { description: Product created }
+        '400': { description: Validation error }
+        '401': { description: Unauthorized }
+
+  /api/v1/products/{id}:
+    get:
+      summary: Get product details by ID
+      tags: [Products]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Product details }
+        '404': { description: Product not found }
+    put:
+      summary: Update own product listing
+      tags: [Products]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Product updated }
+        '401': { description: Unauthorized }
+        '403': { description: Forbidden (not owner) }
+        '404': { description: Product not found }
+    delete:
+      summary: Delete own product listing
+      tags: [Products]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Product deleted }
+        '401': { description: Unauthorized }
+        '403': { description: Forbidden (not owner) }
+        '404': { description: Product not found }
+
+  /api/v1/wishlist:
+    get:
+      summary: List authenticated user's wishlist
+      tags: [Wishlist]
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Saved wishlist items }
+        '401': { description: Unauthorized }
+
+  /api/v1/wishlist/{productId}:
+    post:
+      summary: Add an active product to wishlist
+      tags: [Wishlist]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201': { description: Added to wishlist }
+        '400': { description: Product not active or invalid ID }
+        '401': { description: Unauthorized }
+        '404': { description: Product not found }
+        '409': { description: Duplicate wishlist entry }
+    delete:
+      summary: Remove a product from wishlist
+      tags: [Wishlist]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Removed from wishlist }
+        '401': { description: Unauthorized }
+        '404': { description: Wishlist entry not found }
+
+  /api/v1/orders:
+    post:
+      summary: Purchase an active product (simulated checkout, transaction-safe with row locking)
+      tags: [Orders]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_id]
+              properties:
+                product_id: { type: string, format: uuid }
+      responses:
+        '201': { description: Order created and product marked SOLD }
+        '400': { description: Invalid product ID or self-purchase attempt }
+        '401': { description: Unauthorized }
+        '404': { description: Product not found }
+        '409': { description: Product already sold or unavailable }
+
+  /api/v1/orders/purchases:
+    get:
+      summary: View authenticated buyer's purchase history
+      tags: [Orders]
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Buyer's orders }
+        '401': { description: Unauthorized }
+
+  /api/v1/orders/sales:
+    get:
+      summary: View authenticated seller's received orders
+      tags: [Orders]
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Seller's received orders }
+        '401': { description: Unauthorized }
+
+  /api/v1/admin/stats:
+    get:
+      summary: Get marketplace statistics (Admin only)
+      tags: [Admin]
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Marketplace statistics }
+        '401': { description: Unauthorized }
+        '403': { description: Forbidden (Admin role required) }
+
+  /api/v1/admin/products:
+    get:
+      summary: List all marketplace products across statuses (Admin only)
+      tags: [Admin]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [ACTIVE, SOLD, ARCHIVED] }
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200': { description: Paginated product list }
+        '401': { description: Unauthorized }
+        '403': { description: Forbidden }
+
+  /api/v1/admin/products/{id}/status:
+    patch:
+      summary: Moderate/update a product's status (Admin only)
+      tags: [Admin]
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [ACTIVE, ARCHIVED] }
+      responses:
+        '200': { description: Product status updated }
+        '400': { description: Invalid status transition }
+        '401': { description: Unauthorized }
+        '403': { description: Forbidden }
+        '404': { description: Product not found }
